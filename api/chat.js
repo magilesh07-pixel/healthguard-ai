@@ -38,7 +38,7 @@ Restrictions:
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'meta-llama/llama-4-scout-17b-16e-instruct',
+        model: 'qwen/qwen3.8-27b',
         messages: [systemPrompt, ...messages],
         temperature: 0.7,
         max_tokens: 600,

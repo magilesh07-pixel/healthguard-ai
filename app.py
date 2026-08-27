@@ -10,11 +10,8 @@ load_dotenv()
 
 app = Flask(__name__, static_folder='dist')
 CORS(app)
-
 import sqlite3
-import hashlib
 from datetime import datetime
-from werkzeug.security import generate_password_hash, check_password_hash
 
 DB_PATH = "healthguard.db"
 
@@ -27,25 +24,14 @@ def get_db_connection():
 def init_db():
     conn = get_db_connection()
     cursor = conn.cursor()
-    # Users table
-    cursor.execute('''
-    CREATE TABLE IF NOT EXISTS users (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        email TEXT UNIQUE NOT NULL,
-        password TEXT NOT NULL,
-        name TEXT NOT NULL,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    )
-    ''')
     # History table (for intake records and scans)
     cursor.execute('''
     CREATE TABLE IF NOT EXISTS history (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL,
-        type TEXT NOT NULL, -- 'intake' or 'scan'
+        user_id TEXT NOT NULL,
+        type TEXT NOT NULL, -- 'intake', 'scan', or 'lung_test'
         data TEXT NOT NULL, -- JSON string
-        timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (user_id) REFERENCES users (id)
+        timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
     )
     ''')
     conn.commit()
@@ -54,52 +40,15 @@ def init_db():
 # Initialize DB on start
 init_db()
 
-# Auth & History Endpoints
-@app.route('/api/register', methods=['POST'])
-def register():
-    data = request.json
-    email = data.get('email')
-    password = data.get('password')
-    name = data.get('name')
-
-    if not email or not password or not name:
-        return jsonify({"error": "Missing fields"}), 400
-
-    hashed_pw = generate_password_hash(password)
-    
-    try:
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute("INSERT INTO users (email, password, name) VALUES (?, ?, ?)", (email, hashed_pw, name))
-        conn.commit()
-        user_id = cursor.lastrowid
-        conn.close()
-        return jsonify({"message": "User registered", "user": {"id": user_id, "email": email, "name": name}})
-    except sqlite3.IntegrityError:
-        return jsonify({"error": "Email already exists"}), 400
-
-@app.route('/api/login', methods=['POST'])
-def login():
-    data = request.json
-    email = data.get('email')
-    password = data.get('password')
-
-    conn = get_db_connection()
-    user = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
-    conn.close()
-
-    if user and check_password_hash(user['password'], password):
-        return jsonify({"user": {"id": user['id'], "email": user['email'], "name": user['name']}})
-    
-    return jsonify({"error": "Invalid credentials"}), 401
-
+# History Endpoints (Global access for the demo)
 @app.route('/api/history', methods=['GET', 'POST'])
 def history():
-    user_id = request.headers.get('X-User-ID', 1) # Default to user 1 for global history
+    # Use the global UID sent from the frontend, fallback to 'guest' if not logged in
+    user_id = request.headers.get('X-User-ID', 'guest')
 
     if request.method == 'POST':
         data = request.json
-        record_type = data.get('type') # 'intake' or 'scan'
+        record_type = data.get('type') # 'intake', 'scan', or 'chat'
         record_data = json.dumps(data.get('data'))
         
         conn = get_db_connection()
@@ -108,19 +57,40 @@ def history():
         conn.close()
         return jsonify({"message": "History saved"})
     else:
+        try:
+            conn = get_db_connection()
+            # Fetch only the records belonging to this specific global user
+            rows = conn.execute("SELECT * FROM history WHERE user_id = ? ORDER BY timestamp DESC", (user_id,)).fetchall()
+            conn.close()
+            
+            result = []
+            for row in rows:
+                result.append({
+                    "id": row['id'],
+                    "type": row['type'],
+                    "data": json.loads(row['data']),
+                    "timestamp": row['timestamp']
+                })
+            return jsonify(result)
+        except Exception as e:
+            print(f"Fetch error: {e}")
+            return jsonify([])
+
+@app.route('/api/history/<int:record_id>', methods=['DELETE'])
+def delete_history(record_id):
+    user_id = request.headers.get('X-User-ID', 'guest')
+    print(f"DEBUG: Deleting record {record_id} for user {user_id}")
+    try:
         conn = get_db_connection()
-        rows = conn.execute("SELECT * FROM history WHERE user_id = ? ORDER BY timestamp DESC", (user_id,)).fetchall()
+        cur = conn.execute("DELETE FROM history WHERE id = ? AND user_id = ?", (record_id, user_id))
+        conn.commit()
+        affected = cur.rowcount
         conn.close()
-        
-        result = []
-        for row in rows:
-            result.append({
-                "id": row['id'],
-                "type": row['type'],
-                "data": json.loads(row['data']),
-                "timestamp": row['timestamp']
-            })
-        return jsonify(result)
+        print(f"DEBUG: Deleted {affected} rows")
+        return jsonify({"message": "Record deleted", "affected": affected})
+    except Exception as e:
+        print(f"DEBUG: Delete error: {e}")
+        return jsonify({"error": str(e)}), 500
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 
@@ -154,7 +124,7 @@ def analyze():
         }
         
         payload = {
-            "model": "meta-llama/llama-4-scout-17b-16e-instruct",
+            "model": "qwen/qwen3.8-27b",
             "messages": messages,
             "temperature": 0.1
         }
@@ -170,16 +140,26 @@ def analyze():
         )
 
         if not response.ok:
-            err = response.json()
-            return jsonify({"error": err.get("error", {}).get("message", "Groq API error")}), response.status_code
+            try:
+                err = response.json()
+                msg = err.get("error", {}).get("message", "Groq API error")
+            except:
+                msg = response.text
+            print(f"DEBUG: Groq API Error ({response.status_code}): {msg}")
+            return jsonify({"error": msg}), response.status_code
 
         groq_data = response.json()
+        if not groq_data.get("choices") or len(groq_data["choices"]) == 0:
+            print(f"DEBUG: Groq returned empty choices: {groq_data}")
+            return jsonify({"error": "AI returned empty response"}), 500
+
         content = groq_data["choices"][0]["message"]["content"]
 
         if not historical_messages or len(historical_messages) == 0:
             try:
                 return jsonify(json.loads(content))
             except json.JSONDecodeError:
+                print(f"DEBUG: Failed to parse AI JSON: {content}")
                 return jsonify({
                     "findings": content, 
                     "status": "Requires Review", 
@@ -191,7 +171,7 @@ def analyze():
     except Exception as e:
         import traceback
         traceback.print_exc()
-        print(f"Proxy error: {e}")
+        print(f"DEBUG: Analyze Logic Error: {e}")
         return jsonify({"error": str(e)}), 500
 
 @app.route('/api/chat', methods=['POST'])
@@ -230,7 +210,7 @@ Restrictions:
         }
         
         payload = {
-            "model": "meta-llama/llama-4-scout-17b-16e-instruct",
+            "model": "qwen/qwen3.8-27b",
             "messages": [system_prompt] + messages,
             "temperature": 0.7,
             "max_tokens": 600

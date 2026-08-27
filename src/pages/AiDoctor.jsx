@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Send, Stethoscope, AlertTriangle, Zap, Heart, Brain, Activity, ChevronRight, WifiOff } from 'lucide-react';
+import { Send, Stethoscope, AlertTriangle, Zap, Heart, Brain, Activity, ChevronRight, WifiOff, MessageSquare } from 'lucide-react';
 
 const GREETING = "Hello! I'm Dr. M.B.Magilesh, your HealthGuard AI medical consultant. While I can provide general health information and guidance, please remember I'm an AI and my advice should not replace a licensed physician's diagnosis.\n\nHow can I help you today? 🩺";
 
@@ -48,7 +48,7 @@ function TypingIndicator() {
   );
 }
 
-function AiDoctor() {
+function AiDoctor({ onSaveHistory }) {
   const [messages, setMessages] = useState([
     { role: 'assistant', content: GREETING, id: 0 }
   ]);
@@ -57,6 +57,9 @@ function AiDoctor() {
   const [error, setError] = useState(null);
   const bottomRef = useRef(null);
   const inputRef = useRef(null);
+
+  // History sync removed per user request
+  // Chat will reset on refresh
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -92,7 +95,14 @@ function AiDoctor() {
 
       const data = await res.json();
       const reply = data.content || "I'm sorry, I couldn't generate a response. Please try again.";
-      setMessages(prev => [...prev, { role: 'assistant', content: reply, id: Date.now() + 1 }]);
+      const assistantEntry = { role: 'assistant', content: reply, id: Date.now() + 1 };
+      const finalMessages = [...updatedMessages, assistantEntry];
+      setMessages(finalMessages);
+
+      if (onSaveHistory) {
+        // Save the latest interaction (user msg + assistant reply)
+        onSaveHistory('chat', [userEntry, assistantEntry]);
+      }
     } catch (err) {
       console.error('AI Doctor API error:', err);
       setError(err.message || 'Connection failed. Please try again.');
@@ -114,18 +124,18 @@ function AiDoctor() {
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5, ease: 'easeOut' }}
-      className="flex flex-col h-[calc(100vh-88px)] max-w-4xl mx-auto gap-4"
+      className="flex flex-col h-[calc(100vh-24px)] max-w-4xl mx-auto gap-4 pt-28 pb-6"
     >
       {/* Page Header */}
       <div className="flex items-center justify-between flex-shrink-0 pt-2">
         <div>
           <h1 className="text-3xl font-bold text-[var(--text-primary)] tracking-tight flex items-center gap-3">
-            <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-600 to-blue-700 flex items-center justify-center shadow-[0_0_20px_rgba(56,189,248,0.3)]">
-              <Stethoscope size={20} className="text-white" />
+            <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-[0_0_20px_rgba(56,189,248,0.3)]">
+              <MessageSquare size={20} className="text-white" />
             </span>
-            AI Doctor
+            Ask the Doctor
           </h1>
-          <p className="text-[var(--text-secondary)] text-sm mt-1 ml-[52px]">Clinical AI Consultation — Dr. M.B.Magilesh</p>
+          <p className="text-[var(--text-secondary)] text-sm mt-1 ml-[52px]">Your friendly AI health companion</p>
         </div>
         <div className="flex items-center gap-2 text-xs font-bold text-emerald-400 bg-emerald-500/5 border border-emerald-500/10 px-4 py-2 rounded-full">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
