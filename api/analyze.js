@@ -1,5 +1,4 @@
 module.exports.default = async function handler(req, res) {
-  // Only allow POST
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
@@ -9,63 +8,98 @@ module.exports.default = async function handler(req, res) {
   try {
     let messages = [];
 
-    // If historicalMessages exists, we are in "chat mode"
+    const systemInstruction = {
+      role: 'system',
+      content: `You are an elite Clinical Diagnostic AI engine operating within HealthGuard AI. 
+You strictly adhere to established medical guidelines (AHA/ACC Cardiovascular guidelines, ADA Diabetes standards, WHO BMI classifications, and JNC-8 Hypertension stages).
+Evaluate all patient vitals, lab parameters, lifestyle risk factors, and clinical symptoms with sub-specialist medical accuracy.
+Always output high-precision, clinically verified evaluations.`
+    };
+
     if (historicalMessages && historicalMessages.length > 0) {
-      messages = historicalMessages;
+      messages = [systemInstruction, ...historicalMessages];
     } else {
-      // Setup initial diagnostic prompt
       if (!prompt) {
         return res.status(400).json({ error: 'Missing prompt in request body' });
       }
 
-      messages = [
-        {
-          role: 'user',
-          content: [
-            { type: 'text', text: prompt },
-          ],
-        },
-      ];
+      const userContent = [{ type: 'text', text: prompt }];
 
-      // Add image if provided
       if (image) {
-        messages[0].content.push({
+        userContent.push({
           type: 'image_url',
           image_url: { url: image },
         });
       }
+
+      messages = [
+        systemInstruction,
+        {
+          role: 'user',
+          content: userContent,
+        },
+      ];
     }
 
-    const groqResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${process.env.GROQ_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: 'qwen/qwen3.8-27b',
-        messages: messages,
-        // Only enforce JSON for the first diagnostic message
-        response_format: (!historicalMessages || historicalMessages.length === 0) ? { type: 'json_object' } : undefined,
-        temperature: 0.1,
-      }),
-    });
+    // High accuracy model list with fallback
+    const candidateModels = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'qwen/qwen3.6-27b'];
+    let groqResponse = null;
+    let lastError = null;
 
-    if (!groqResponse.ok) {
-      const err = await groqResponse.json().catch(() => ({}));
-      return res.status(groqResponse.status).json({ error: err.error?.message || 'Groq API error' });
+    for (const model of candidateModels) {
+      try {
+        const bodyPayload = {
+          model: model,
+          messages: messages,
+          temperature: 0.1,
+        };
+
+        // Add response_format json_object for initial diagnostic calls
+        if (!historicalMessages || historicalMessages.length === 0) {
+          bodyPayload.response_format = { type: 'json_object' };
+        }
+
+        const resCandidate = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${process.env.GROQ_API_KEY}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(bodyPayload),
+        });
+
+        if (resCandidate.ok) {
+          groqResponse = resCandidate;
+          break;
+        } else {
+          const errData = await resCandidate.json().catch(() => ({}));
+          lastError = errData.error?.message || `HTTP ${resCandidate.status}`;
+        }
+      } catch (e) {
+        lastError = e.message;
+      }
+    }
+
+    if (!groqResponse) {
+      return res.status(500).json({ error: lastError || 'All Groq AI models failed to respond' });
     }
 
     const data = await groqResponse.json();
-    const content = data.choices[0]?.message?.content;
-    
+    const content = data.choices[0]?.message?.content || '';
+
     // Return parsed JSON for diagnostic, or raw text for chat
     if (!historicalMessages || historicalMessages.length === 0) {
       try {
-        return res.status(200).json(JSON.parse(content));
+        // Strip markdown code block wrappers if present
+        const cleanedContent = content.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+        return res.status(200).json(JSON.parse(cleanedContent));
       } catch (e) {
-        // Fallback if JSON parsing fails
-        return res.status(200).json({ findings: content, status: 'Requires Review', protocols: ["Manual verification required"] });
+        return res.status(200).json({
+          findings: content,
+          status: 'Requires Review',
+          protocols: ['Manual verification required', 'Consult attending physician'],
+          riskScore: 50
+        });
       }
     } else {
       return res.status(200).json({ content });
@@ -76,4 +110,3 @@ module.exports.default = async function handler(req, res) {
     return res.status(500).json({ error: 'Internal server error' });
   }
 }
-

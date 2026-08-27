@@ -111,13 +111,22 @@ function Dashboard({ data, setReportLoading, user, setPatientData, historyVersio
     if (!data?.vitals) return;
     setIsAnalyzing(true);
     try {
-      const prompt = `Perform deep clinical risk analysis. 
-      Input: BP ${sysBP}/${diaBP}, BMI ${bmi}, Age ${age}, Gender ${gender}, Smoking ${smoking}. 
-      Return JSON with exactly these keys: 
-      "cardio" (number 0-100), 
-      "metabolic" (number 0-100), 
-      "neuro" (number 0-100), 
-      "reasoning" (string, 1 sentence summary).`;
+      const prompt = `You are a Chief Clinical AI Informaticist evaluating patient multi-system risks.
+Patient Telemetry:
+- Hemodynamics: ${sysBP}/${diaBP} mmHg (Pulse Pressure: ${sysBP - diaBP} mmHg)
+- Glycemic Load: ${data?.vitals?.sugar || 'N/A'} mg/dL (Fasting)
+- Body Composition: BMI ${bmi} kg/m²
+- Demographics & Lifestyle: Age ${age}, Sex ${gender}, Smoking Vector: ${smoking}
+- Reported Chief Complaints: "${symptoms}"
+
+Clinical Task: Calculate evidence-based risk scores (0-100) for Cardiovascular, Metabolic, and Neurological systems based on Framingham Risk Criteria, ACC/AHA guidelines, and ADA diabetes metrics.
+OUTPUT STRICT JSON ONLY:
+{
+  "cardio": <integer 0-100 risk percentage>,
+  "metabolic": <integer 0-100 risk percentage>,
+  "neuro": <integer 0-100 risk percentage>,
+  "reasoning": "<Synthesized 2-to-3 sentence clinical diagnostic reasoning highlighting primary biomarkers and systemic interactions>"
+}`;
       const res = await fetch('/api/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -126,7 +135,7 @@ function Dashboard({ data, setReportLoading, user, setPatientData, historyVersio
       const result = await res.json();
       setAiDeepAnalysis(result);
     } catch (e) {
-      console.error(e);
+      console.error("Deep analyze error:", e);
     } finally {
       setIsAnalyzing(false);
     }

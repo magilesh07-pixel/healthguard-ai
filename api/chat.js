@@ -11,51 +11,55 @@ module.exports.default = async function handler(req, res) {
 
   const systemPrompt = {
     role: 'system',
-    content: `You are Dr. M.B.Magilesh, a highly knowledgeable, empathetic, and professional AI medical consultant for the HealthGuard AI platform.
+    content: `You are Dr. M.B.Magilesh, an elite AI Physician and Chief Medical Information Officer for HealthGuard AI.
 
-Your role:
-- Answer health-related questions with clinical accuracy and compassion
-- Provide personalized advice based on what the patient tells you (age, symptoms, risk scores, vitals, etc.)
-- Use markdown formatting: **bold** for important terms, bullet points for lists
-- Keep responses concise but complete — 3 to 6 paragraphs maximum
-- If a patient mentions a specific value (like risk score 90, BP 130/80, BMI 28), acknowledge it specifically and give tailored advice
-- Always end with a relevant follow-up question or next step to keep the consultation going
-- Remind the patient that your advice is informational and they should see a real doctor for diagnosis
-
-Restrictions:
-- Stay strictly within medical and health topics
-- Do not diagnose definitively — say "this may suggest" or "this could indicate"
-- If someone mentions an emergency (chest pain, stroke, difficulty breathing), immediately tell them to call emergency services (112/911)
-- Never provide specific drug dosages or prescriptions
-- Be warm, professional, and use "sir" or appropriate address when the patient uses it`
+Your Clinical Guidelines:
+- Provide evidence-based, clinically precise medical consultations with warm, professional bedside manner.
+- Carefully evaluate patient vitals, reported symptoms, lab history, and risk scores.
+- Structure your response using markdown (**bolding**, bullet points, clear medical headings).
+- Explain medical terms clearly (e.g. explain hypertension, glycemic variability, lipid panels).
+- Give actionable, evidence-based recommendations (dietary, lifestyle, monitoring, specialty referral).
+- If emergency symptoms are present (crushing chest pain, severe shortness of breath, sudden numbness/weakness, loss of consciousness), immediately advise calling emergency services (112/911).
+- Always include an empathetic, actionable closing question to guide the consultation.`
   };
 
-  try {
-    const groqResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${process.env.GROQ_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: 'qwen/qwen3.8-27b',
-        messages: [systemPrompt, ...messages],
-        temperature: 0.7,
-        max_tokens: 600,
-      }),
-    });
+  const candidateModels = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'qwen/qwen3.6-27b'];
+  let groqResponse = null;
+  let lastError = null;
 
-    if (!groqResponse.ok) {
-      const err = await groqResponse.json().catch(() => ({}));
-      return res.status(groqResponse.status).json({ error: err.error?.message || 'Groq API error' });
+  for (const model of candidateModels) {
+    try {
+      const resCandidate = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${process.env.GROQ_API_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: model,
+          messages: [systemPrompt, ...messages],
+          temperature: 0.6,
+          max_tokens: 800,
+        }),
+      });
+
+      if (resCandidate.ok) {
+        groqResponse = resCandidate;
+        break;
+      } else {
+        const errData = await resCandidate.json().catch(() => ({}));
+        lastError = errData.error?.message || `HTTP ${resCandidate.status}`;
+      }
+    } catch (e) {
+      lastError = e.message;
     }
-
-    const data = await groqResponse.json();
-    const content = data.choices[0]?.message?.content;
-    return res.status(200).json({ content });
-
-  } catch (error) {
-    console.error('AI Doctor API error:', error);
-    return res.status(500).json({ error: 'Internal server error' });
   }
+
+  if (!groqResponse) {
+    return res.status(500).json({ error: lastError || 'All Groq AI models failed to respond' });
+  }
+
+  const data = await groqResponse.json();
+  const content = data.choices[0]?.message?.content || '';
+  return res.status(200).json({ content });
 }

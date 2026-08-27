@@ -26,21 +26,33 @@ function HealthForm({ onUpdateData }) {
     setError(null);
 
     const bmi = calculateBMI();
-    const prompt = `You are an expert AI Medical Triage Assistant. Analyze the following patient data for ${formData.name || 'the patient'}. 
-    Format your response strictly in JSON with the following keys:
-    1. "riskScore" (a number between 1 and 100 representing overall health risk)
-    2. "analysis" (a 3-sentence summary of the primary concerns based on the data)
-    3. "possibleDiseases" (an array of up to 3 strings listing possible conditions based on symptoms)
-    4. "preventionSteps" (an array of up to 3 strings listing recommended preventive measures or next steps).
-    
-    Patient Data:
-    Name: ${formData.name || 'Anonymous'}
-    Age: ${formData.age}, Sex: ${formData.sex}, BMI: ${bmi || 'Unknown'}
-    Blood Pressure: ${formData.sysBP}/${formData.diaBP}
-    Blood Sugar (Fasting): ${formData.sugar} mg/dL
-    Family History: ${formData.familyHistory}
-    Smoking History: ${formData.smoking}
-    Reported Symptoms: ${formData.symptoms}`;
+    const prompt = `You are a Senior Board-Certified Physician and AI Clinical Diagnostic Specialist. 
+Perform a comprehensive medical triage evaluation for patient "${formData.name || 'Anonymous'}".
+
+Medical Standards to Apply:
+- Blood Pressure: ACC/AHA Hypertension Criteria (Normal <120/80, Elevated 120-129/<80, Stage 1 130-139/80-89, Stage 2 >=140/90, Hypertensive Crisis >180/>120).
+- Glycemic Index: Fasting Blood Sugar (Normal <100 mg/dL, Prediabetes 100-125, Diabetes >=126 mg/dL).
+- Body Mass Index (BMI): WHO Categories (Underweight <18.5, Normal 18.5-24.9, Overweight 25-29.9, Obese >=30).
+- Risk Multipliers: Smoking status, advancing age, and positive family history increase metabolic and cardiovascular risk weights.
+
+REQUIREMENT: Output STRICT JSON ONLY matching the following schema:
+{
+  "riskScore": <integer between 1 and 100 representing overall clinical priority score>,
+  "riskCategory": "<one of: 'Low Risk', 'Moderate Risk', 'Elevated Risk', 'High Priority'>",
+  "analysis": "<detailed, 3-to-4 sentence clinical evaluation synthesizing vitals, symptoms, and risk factors>",
+  "possibleDiseases": ["<Condition 1 with short medical rationale>", "<Condition 2>", "<Condition 3>"],
+  "preventionSteps": ["<Specific clinical next step 1>", "<Lifestyle/dietary action 2>", "<Monitoring recommendation 3>"]
+}
+
+Patient Biometrics & History:
+- Name: ${formData.name || 'Anonymous'}
+- Age: ${formData.age || 'Not reported'} | Sex: ${formData.sex || 'Not reported'}
+- Height: ${formData.height || 'N/A'} cm | Weight: ${formData.weight || 'N/A'} kg (Calculated BMI: ${bmi || 'N/A'})
+- Hemodynamics: ${formData.sysBP || 'N/A'}/${formData.diaBP || 'N/A'} mmHg
+- Glycemic Load (Fasting): ${formData.sugar || 'N/A'} mg/dL
+- Hereditary/Family History: ${formData.familyHistory || 'None specified'}
+- Smoking Vector: ${formData.smoking || 'None'}
+- Chief Complaints / Symptoms: ${formData.symptoms || 'None reported'}`;
 
     try {
       const response = await fetch("/api/analyze", {

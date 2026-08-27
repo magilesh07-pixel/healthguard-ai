@@ -76,22 +76,21 @@ function Scans({ user, onSaveHistory }) {
     try {
       const imageBase64 = await toBase64(selectedFile);
 
-      const prompt = `You are an expert AI Radiologist. 
-      TASK:
-      1. Analyze the attached image.
-      2. VERIFY: If the image is NOT a medical scan (MRI, CT, X-ray, Ultrasound, etc.), you MUST set "status" to "Invalid Image Source", "findings" to "Image provided is not a clinical medical scan. Please upload a valid radiological file.", and "protocols" to ["Upload valid DICOM/Radiology file", "Verify image source integrity", "Re-attempt with medical imaging data"].
-      3. If it IS a medical scan, provide a professional clinical report.
-      4. Include exactly 3 specific clinical "protocols" (next steps) tailored to the findings.
-      5. Use radiological terminology.
-      
-      RESPOND STRICTLY IN JSON:
-      {
-        "type": "${scanType}",
-        "findings": "A concise professional description of what you see in this scan.",
-        "confidence": "A precise clinical certainty score between 50 and 99 (e.g., 87 instead of round numbers like 90)",
-        "status": "One of: 'Normal', 'Requires Review', or 'Invalid Image Source'",
-        "protocols": ["Protocol 1", "Protocol 2", "Protocol 3"]
-      }`;
+      const prompt = `You are a Senior Board-Certified AI Radiologist specializing in multi-modal diagnostic imaging. 
+TASK & CLINICAL GUIDELINES:
+1. Verify image modality: Determine if the image is a genuine medical diagnostic scan (MRI, CT, X-ray, Ultrasound, Mammogram, Echocardiogram, Retinal Scan, Histology).
+2. IF NOT A VALID MEDICAL SCAN: Set "status" to "Invalid Image Source", "findings" to "Image source verification failed. Uploaded image does not exhibit standard radiological/DICOM characteristics.", and "protocols" to ["Upload authentic DICOM/Radiology file", "Verify scanner telemetry", "Re-attempt with clinical diagnostic image"].
+3. IF IT IS A VALID SCAN: Provide a high-precision, sub-millimeter radiological analysis describing structural features, attenuation/intensity variations, tissue density, symmetry, and potential anomalies using formal radiological nomenclature.
+4. Output 3 evidence-based, actionable clinical protocols tailored to the findings.
+
+RESPOND STRICTLY IN JSON FORMAT:
+{
+  "type": "${scanType}",
+  "findings": "<Detailed 3-to-4 sentence radiological assessment using formal clinical diagnostic terminology>",
+  "confidence": <integer clinical certainty score between 75 and 99>,
+  "status": "<One of: 'Normal', 'Requires Review', or 'Invalid Image Source'>",
+  "protocols": ["<Protocol 1: Immediate clinical next step>", "<Protocol 2: Diagnostic follow-up/imaging recommendation>", "<Protocol 3: Therapeutic or monitoring guideline>"]
+}`;
 
       const response = await fetch("/api/analyze", {
         method: "POST",

@@ -123,21 +123,20 @@ def analyze():
             "Content-Type": "application/json"
         }
         
-        payload = {
-            "model": "qwen/qwen3.8-27b",
-            "messages": messages,
-            "temperature": 0.1
-        }
-        
-        # Enforce JSON only for the initial diagnostic
-        if not historical_messages or len(historical_messages) == 0:
-            payload["response_format"] = {"type": "json_object"}
-
-        response = requests.post(
-            "https://api.groq.com/openai/v1/chat/completions",
-            headers=headers,
-            json=payload
-        )
+        candidate_models = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "qwen/qwen3.6-27b"]
+        response = None
+        for m in candidate_models:
+            payload = {
+                "model": m,
+                "messages": messages,
+                "temperature": 0.1
+            }
+            if not historical_messages or len(historical_messages) == 0:
+                payload["response_format"] = {"type": "json_object"}
+            res = requests.post("https://api.groq.com/openai/v1/chat/completions", headers=headers, json=payload)
+            if res.ok:
+                response = res
+                break
 
         if not response.ok:
             try:
