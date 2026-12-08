@@ -3,7 +3,11 @@ module.exports.default = async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const { prompt, image, messages: historicalMessages } = req.body;
+  if (!process.env.GROQ_API_KEY) {
+    return res.status(500).json({ error: 'Missing GROQ_API_KEY on server' });
+  }
+
+  const { prompt, image, messages: historicalMessages } = req.body || {};
 
   try {
     let messages = [];
@@ -23,14 +27,12 @@ Always output high-precision, clinically verified evaluations.`
         return res.status(400).json({ error: 'Missing prompt in request body' });
       }
 
-      const userContent = [{ type: 'text', text: prompt }];
-
-      if (image) {
-        userContent.push({
-          type: 'image_url',
-          image_url: { url: image },
-        });
-      }
+      const userContent = image
+        ? [
+            { type: 'text', text: prompt },
+            { type: 'image_url', image_url: { url: image } },
+          ]
+        : prompt;
 
       messages = [
         systemInstruction,
@@ -41,16 +43,24 @@ Always output high-precision, clinically verified evaluations.`
       ];
     }
 
-    // High accuracy model list with fallback
-    const candidateModels = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'qwen/qwen3.6-27b'];
+    const hasImage = Boolean(image) || messages.some(
+      (m) => Array.isArray(m.content) && m.content.some((part) => part?.type === 'image_url')
+    );
+
+    // Route vision payloads to multimodal model; text payloads to 120B with fallbacks
+    const candidateModels = hasImage
+      ? ['qwen/qwen3.8-27b']
+      : ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
+
     let groqResponse = null;
     let lastError = null;
+    let lastStatus = 500;
 
     for (const model of candidateModels) {
       try {
         const bodyPayload = {
-          model: model,
-          messages: messages,
+          model,
+          messages,
           temperature: 0.1,
         };
 
@@ -72,6 +82,7 @@ Always output high-precision, clinically verified evaluations.`
           groqResponse = resCandidate;
           break;
         } else {
+          lastStatus = resCandidate.status;
           const errData = await resCandidate.json().catch(() => ({}));
           lastError = errData.error?.message || `HTTP ${resCandidate.status}`;
         }
@@ -81,11 +92,13 @@ Always output high-precision, clinically verified evaluations.`
     }
 
     if (!groqResponse) {
-      return res.status(500).json({ error: lastError || 'All Groq AI models failed to respond' });
+      return res.status(lastStatus >= 400 && lastStatus < 600 ? lastStatus : 500).json({
+        error: lastError || 'All Groq AI models failed to respond'
+      });
     }
 
     const data = await groqResponse.json();
-    const content = data.choices[0]?.message?.content || '';
+    const content = data.choices?.[0]?.message?.content || '';
 
     // Return parsed JSON for diagnostic, or raw text for chat
     if (!historicalMessages || historicalMessages.length === 0) {
@@ -109,4 +122,4 @@ Always output high-precision, clinically verified evaluations.`
     console.error('Proxy error:', error);
     return res.status(500).json({ error: 'Internal server error' });
   }
-}
+};

@@ -99,47 +99,65 @@ GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 
 @app.route('/api/analyze', methods=['POST'])
 def analyze():
-    data = request.json
+    if not GROQ_API_KEY:
+        return jsonify({"error": "Missing GROQ_API_KEY on server"}), 500
+
+    data = request.json or {}
     prompt = data.get('prompt')
     image = data.get('image')
     historical_messages = data.get('messages', [])
 
     try:
-        messages = []
         if historical_messages and len(historical_messages) > 0:
             messages = historical_messages
         else:
             if not prompt:
                 return jsonify({"error": "Missing prompt"}), 400
-            
-            user_content = [{"type": "text", "text": prompt}]
-            if image:
-                user_content.append({"type": "image_url", "image_url": {"url": image}})
+
+            user_content = (
+                [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": image}}]
+                if image
+                else prompt
+            )
             messages = [{"role": "user", "content": user_content}]
 
+        has_image = bool(image) or any(
+            isinstance(m.get("content"), list)
+            and any(isinstance(part, dict) and part.get("type") == "image_url" for part in m["content"])
+            for m in messages
+        )
         headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
         payload = {
-            "model": "qwen/qwen3.8-27b",
+            "model": "qwen/qwen3.8-27b" if has_image else "openai/gpt-oss-120b",
             "messages": messages,
             "temperature": 0.1
         }
         if not historical_messages or len(historical_messages) == 0:
             payload["response_format"] = {"type": "json_object"}
 
-        response = requests.post("https://api.groq.com/openai/v1/chat/completions", headers=headers, json=payload)
+        response = requests.post("https://api.groq.com/openai/v1/chat/completions", headers=headers, json=payload, timeout=60)
         if not response.ok:
             return jsonify({"error": "Groq API error"}), response.status_code
 
         content = response.json()["choices"][0]["message"]["content"]
         if not historical_messages or len(historical_messages) == 0:
-            return jsonify(json.loads(content))
+            cleaned = content.strip()
+            if cleaned.startswith("```"):
+                cleaned = cleaned.split("\n", 1)[-1]
+                if cleaned.endswith("```"):
+                    cleaned = cleaned[:-3]
+                cleaned = cleaned.strip()
+            return jsonify(json.loads(cleaned))
         return jsonify({"content": content})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
 @app.route('/api/chat', methods=['POST'])
 def chat():
-    data = request.json
+    if not GROQ_API_KEY:
+        return jsonify({"error": "Missing GROQ_API_KEY on server"}), 500
+
+    data = request.json or {}
     messages = data.get('messages', [])
     if not messages:
         return jsonify({"error": "Missing messages"}), 400
@@ -148,12 +166,14 @@ def chat():
     try:
         headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
         payload = {
-            "model": "qwen/qwen3.8-27b",
+            "model": "openai/gpt-oss-120b",
             "messages": [system_prompt] + messages,
             "temperature": 0.7,
             "max_tokens": 600
         }
-        response = requests.post("https://api.groq.com/openai/v1/chat/completions", headers=headers, json=payload)
+        response = requests.post("https://api.groq.com/openai/v1/chat/completions", headers=headers, json=payload, timeout=60)
+        if not response.ok:
+            return jsonify({"error": "Groq API error"}), response.status_code
         return jsonify({"content": response.json()["choices"][0]["message"]["content"]})
     except Exception as e:
         return jsonify({"error": str(e)}), 500

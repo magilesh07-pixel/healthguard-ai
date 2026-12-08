@@ -96,35 +96,55 @@ GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 
 @app.route('/api/analyze', methods=['POST'])
 def analyze():
-    data = request.json
+    if not GROQ_API_KEY:
+        return jsonify({"error": "Missing GROQ_API_KEY on server"}), 500
+
+    data = request.json or {}
     prompt = data.get('prompt')
     image = data.get('image')
     historical_messages = data.get('messages', [])
 
+    system_instruction = {
+        "role": "system",
+        "content": (
+            "You are an elite Clinical Diagnostic AI engine operating within HealthGuard AI. "
+            "You strictly adhere to established medical guidelines (AHA/ACC Cardiovascular guidelines, "
+            "ADA Diabetes standards, WHO BMI classifications, and JNC-8 Hypertension stages). "
+            "Evaluate all patient vitals, lab parameters, lifestyle risk factors, and clinical symptoms "
+            "with sub-specialist medical accuracy. Always output high-precision, clinically verified evaluations."
+        )
+    }
+
     try:
-        messages = []
         if historical_messages and len(historical_messages) > 0:
-            messages = historical_messages
+            messages = [system_instruction] + historical_messages
         else:
             if not prompt:
                 return jsonify({"error": "Missing prompt in request body"}), 400
-            
-            user_content = [{"type": "text", "text": prompt}]
-            if image:
-                user_content.append({
-                    "type": "image_url",
-                    "image_url": {"url": image}
-                })
-            
-            messages = [{"role": "user", "content": user_content}]
+
+            user_content = (
+                [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": image}}]
+                if image
+                else prompt
+            )
+            messages = [system_instruction, {"role": "user", "content": user_content}]
+
+        has_image = bool(image) or any(
+            isinstance(m.get("content"), list)
+            and any(isinstance(part, dict) and part.get("type") == "image_url" for part in m["content"])
+            for m in messages
+        )
 
         headers = {
             "Authorization": f"Bearer {GROQ_API_KEY}",
             "Content-Type": "application/json"
         }
-        
-        candidate_models = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "qwen/qwen3.6-27b"]
+
+        candidate_models = ["qwen/qwen3.8-27b"] if has_image else ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"]
         response = None
+        last_error = "All Groq AI models failed to respond"
+        last_status = 500
+
         for m in candidate_models:
             payload = {
                 "model": m,
@@ -133,36 +153,43 @@ def analyze():
             }
             if not historical_messages or len(historical_messages) == 0:
                 payload["response_format"] = {"type": "json_object"}
-            res = requests.post("https://api.groq.com/openai/v1/chat/completions", headers=headers, json=payload)
+            res = requests.post("https://api.groq.com/openai/v1/chat/completions", headers=headers, json=payload, timeout=60)
             if res.ok:
                 response = res
                 break
-
-        if not response.ok:
+            last_status = res.status_code
             try:
-                err = response.json()
-                msg = err.get("error", {}).get("message", "Groq API error")
-            except:
-                msg = response.text
-            print(f"DEBUG: Groq API Error ({response.status_code}): {msg}")
-            return jsonify({"error": msg}), response.status_code
+                last_error = res.json().get("error", {}).get("message", res.text)
+            except Exception:
+                last_error = res.text or f"HTTP {res.status_code}"
+
+        if response is None or not response.ok:
+            print(f"DEBUG: Groq API Error ({last_status}): {last_error}")
+            return jsonify({"error": last_error}), last_status if 400 <= last_status < 600 else 500
 
         groq_data = response.json()
-        if not groq_data.get("choices") or len(groq_data["choices"]) == 0:
+        if not groq_data.get("choices"):
             print(f"DEBUG: Groq returned empty choices: {groq_data}")
             return jsonify({"error": "AI returned empty response"}), 500
 
-        content = groq_data["choices"][0]["message"]["content"]
+        content = groq_data["choices"][0]["message"].get("content", "")
 
         if not historical_messages or len(historical_messages) == 0:
+            cleaned = content.strip()
+            if cleaned.startswith("```"):
+                cleaned = cleaned.split("\n", 1)[-1]
+                if cleaned.endswith("```"):
+                    cleaned = cleaned[:-3]
+                cleaned = cleaned.strip()
             try:
-                return jsonify(json.loads(content))
+                return jsonify(json.loads(cleaned))
             except json.JSONDecodeError:
                 print(f"DEBUG: Failed to parse AI JSON: {content}")
                 return jsonify({
-                    "findings": content, 
-                    "status": "Requires Review", 
-                    "protocols": ["Manual verification required"]
+                    "findings": content,
+                    "status": "Requires Review",
+                    "protocols": ["Manual verification required", "Consult attending physician"],
+                    "riskScore": 50
                 })
         else:
             return jsonify({"content": content})
@@ -175,7 +202,10 @@ def analyze():
 
 @app.route('/api/chat', methods=['POST'])
 def chat():
-    data = request.json
+    if not GROQ_API_KEY:
+        return jsonify({"error": "Missing GROQ_API_KEY on server"}), 500
+
+    data = request.json or {}
     messages = data.get('messages', [])
 
     if not messages or not isinstance(messages, list) or len(messages) == 0:
@@ -207,26 +237,41 @@ Restrictions:
             "Authorization": f"Bearer {GROQ_API_KEY}",
             "Content-Type": "application/json"
         }
-        
-        payload = {
-            "model": "qwen/qwen3.8-27b",
-            "messages": [system_prompt] + messages,
-            "temperature": 0.7,
-            "max_tokens": 600
-        }
 
-        response = requests.post(
-            "https://api.groq.com/openai/v1/chat/completions",
-            headers=headers,
-            json=payload
-        )
+        candidate_models = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"]
+        response = None
+        last_error = "All Groq AI models failed to respond"
+        last_status = 500
 
-        if not response.ok:
-            err = response.json()
-            return jsonify({"error": err.get("error", {}).get("message", "Groq API error")}), response.status_code
+        for m in candidate_models:
+            payload = {
+                "model": m,
+                "messages": [system_prompt] + messages,
+                "temperature": 0.6,
+                "max_tokens": 800
+            }
+            res = requests.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers=headers,
+                json=payload,
+                timeout=60
+            )
+            if res.ok:
+                response = res
+                break
+            last_status = res.status_code
+            try:
+                last_error = res.json().get("error", {}).get("message", res.text)
+            except Exception:
+                last_error = res.text or f"HTTP {res.status_code}"
+
+        if response is None or not response.ok:
+            return jsonify({"error": last_error}), last_status if 400 <= last_status < 600 else 500
 
         groq_data = response.json()
-        content = groq_data["choices"][0]["message"]["content"]
+        if not groq_data.get("choices"):
+            return jsonify({"error": "AI returned empty response"}), 500
+        content = groq_data["choices"][0]["message"].get("content", "")
         return jsonify({"content": content})
 
     except Exception as e:

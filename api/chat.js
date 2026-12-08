@@ -3,7 +3,11 @@ module.exports.default = async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const { messages } = req.body;
+  if (!process.env.GROQ_API_KEY) {
+    return res.status(500).json({ error: 'Missing GROQ_API_KEY on server' });
+  }
+
+  const { messages } = req.body || {};
 
   if (!messages || !Array.isArray(messages) || messages.length === 0) {
     return res.status(400).json({ error: 'Missing messages array in request body' });
@@ -23,7 +27,7 @@ Your Clinical Guidelines:
 - Always include an empathetic, actionable closing question to guide the consultation.`
   };
 
-  const candidateModels = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'qwen/qwen3.6-27b'];
+  const candidateModels = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
   let groqResponse = null;
   let lastError = null;
 

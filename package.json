@@ -22,7 +22,7 @@
         "dev:frontend": "vite",
         "dev:api:node": "node scripts/dev-server.js",
         "dev:api:python": "py app.py",
-        "dev": "concurrently \"npm run dev:frontend\" \"npm run dev:api:python\"",
+        "dev": "concurrently \"npm run dev:frontend\" \"npm run dev:api:node\"",
         "build": "vite build"
     },
     "devDependencies": {

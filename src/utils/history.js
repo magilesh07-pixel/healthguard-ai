@@ -50,20 +50,37 @@ export async function fetchHistory(user, type = null) {
         orderBy('createdAt', 'desc')
       );
     }
-    
+
     const snapshot = await getDocs(q);
-    return snapshot.docs.map(doc => ({
-      id: doc.id,
-      ...doc.data(),
+    return snapshot.docs.map(d => ({
+      id: d.id,
+      ...d.data(),
       // Use createdAt string as fallback if serverTimestamp hasn't resolved
-      timestamp: doc.data().createdAt || new Date().toISOString()
+      timestamp: d.data().createdAt || new Date().toISOString()
     }));
   } catch (error) {
-    console.error('Firestore fetch error:', error);
-    // If the error is about missing index, provide helpful message
+    // Fallback if Firestore composite index hasn't been created yet
     if (error.code === 'failed-precondition') {
-      console.error('⚠️ Firestore needs a composite index. Check the browser console for the link to create it.');
+      try {
+        const fallbackQuery = query(
+          collection(db, 'history'),
+          where('userId', '==', user.uid)
+        );
+        const snapshot = await getDocs(fallbackQuery);
+        return snapshot.docs
+          .map(d => ({
+            id: d.id,
+            ...d.data(),
+            timestamp: d.data().createdAt || new Date().toISOString()
+          }))
+          .filter(item => !type || item.type === type)
+          .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+      } catch (fallbackError) {
+        console.error('Firestore fallback fetch error:', fallbackError);
+        return [];
+      }
     }
+    console.error('Firestore fetch error:', error);
     return [];
   }
 }

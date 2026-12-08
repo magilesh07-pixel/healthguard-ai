@@ -8,7 +8,7 @@ print(f"Key exists: {bool(key)}")
 if key:
     print(f"Key starts with: {key[:10]}...")
 
-model = "meta-llama/llama-4-scout-17b-16e-instruct"
+model = "qwen/qwen3.8-27b"
 headers = {
     "Authorization": f"Bearer {key}",
     "Content-Type": "application/json"

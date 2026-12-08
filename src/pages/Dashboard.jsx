@@ -14,6 +14,7 @@ function Dashboard({ data, setReportLoading, user, setPatientData, historyVersio
   const [hoveredField, setHoveredField] = useState(null);
   const [aiDeepAnalysis, setAiDeepAnalysis] = useState(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [deepAnalyzeAttempted, setDeepAnalyzeAttempted] = useState(false);
   const [history, setHistory] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
 
@@ -132,11 +133,16 @@ OUTPUT STRICT JSON ONLY:
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt }),
       });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `API error ${res.status}`);
+      }
       const result = await res.json();
       setAiDeepAnalysis(result);
     } catch (e) {
       console.error("Deep analyze error:", e);
     } finally {
+      setDeepAnalyzeAttempted(true);
       setIsAnalyzing(false);
     }
   };
@@ -144,14 +150,15 @@ OUTPUT STRICT JSON ONLY:
   // Reset local AI analysis when new history data is loaded
   useEffect(() => {
     setAiDeepAnalysis(null);
+    setDeepAnalyzeAttempted(false);
   }, [data]);
 
   // Automate Neural Deep-Scan in the background
   useEffect(() => {
-    if (data?.vitals && !aiDeepAnalysis && !isAnalyzing) {
+    if (data?.vitals && !aiDeepAnalysis && !isAnalyzing && !deepAnalyzeAttempted) {
       handleDeepAnalyze();
     }
-  }, [data?.vitals, aiDeepAnalysis, isAnalyzing]);
+  }, [data?.vitals, aiDeepAnalysis, isAnalyzing, deepAnalyzeAttempted]);
 
   useEffect(() => {
     const handleGenerateReport = async () => {
